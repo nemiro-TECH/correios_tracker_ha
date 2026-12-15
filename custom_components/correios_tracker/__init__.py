@@ -1,188 +1,215 @@
-"""Correios Tracker — inicialização com serviços e reload automático."""
+"""Correios Tracker — integração (backend) + cartão Lovelace (frontend)."""
 from __future__ import annotations
 
+import asyncio
+import copy
 import logging
-import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import voluptuous as vol
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    CONF_API_KEY, CONF_DESCRIPTION, CONF_PACKAGES,
-    CONF_SCAN_INTERVAL, CONF_TRACKING_CODE,
-    DEFAULT_UPDATE_INTERVAL, DOMAIN,
+    CARD_FILENAME,
+    CARD_URL,
+    CONF_API_KEY,
+    CONF_DESCRIPTION,
+    CONF_PACKAGES,
+    CONF_SCAN_INTERVAL,
+    CONF_TRACKING_CODE,
+    DEFAULT_UPDATE_INTERVAL,
+    DOMAIN,
+    MAX_UPDATE_INTERVAL,
+    MIN_UPDATE_INTERVAL,
+    TRACKING_REGEX,
+    VERSION,
 )
 from .coordinator import CorreiosDataCoordinator
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
-# Aceita Correios (AA123456789BR) e Total Express (TX...)
-TRACKING_REGEX = re.compile(r"^([A-Z]{2}\d{9}[A-Z]{2}|TX[A-Z0-9]+)$", re.IGNORECASE)
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
-# Impede configuração via configuration.yaml (apenas via UI)
+# Configuração apenas via UI
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-ADD_PACKAGE_SCHEMA = vol.Schema({
-    vol.Required(CONF_TRACKING_CODE): cv.string,
-    vol.Optional(CONF_DESCRIPTION, default=""): cv.string,
-    vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_UPDATE_INTERVAL): vol.All(
-        vol.Coerce(int), vol.Range(min=15, max=10000)
-    ),
-})
+SERVICE_ADD_PACKAGE = "add_package"
+SERVICE_REMOVE_PACKAGE = "remove_package"
 
-REMOVE_PACKAGE_SCHEMA = vol.Schema({
-    vol.Required(CONF_TRACKING_CODE): cv.string,
-})
+ADD_PACKAGE_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_TRACKING_CODE): cv.string,
+        vol.Optional(CONF_DESCRIPTION, default=""): cv.string,
+        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_UPDATE_INTERVAL): vol.All(
+            vol.Coerce(int), vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL)
+        ),
+    }
+)
+REMOVE_PACKAGE_SCHEMA = vol.Schema({vol.Required(CONF_TRACKING_CODE): cv.string})
 
 
-def _get_entry(hass: HomeAssistant) -> ConfigEntry | None:
+@dataclass
+class CorreiosRuntimeData:
+    """Dados de execução guardados em entry.runtime_data."""
+
+    coordinators: dict[str, CorreiosDataCoordinator]
+
+
+type CorreiosConfigEntry = ConfigEntry[CorreiosRuntimeData]
+
+
+def get_packages(entry: ConfigEntry) -> list[dict[str, Any]]:
+    """Cópia profunda da lista de pacotes (options, com fallback para data)."""
+    packages = entry.options.get(CONF_PACKAGES, entry.data.get(CONF_PACKAGES, []))
+    return copy.deepcopy(list(packages))
+
+
+def _get_entry(hass: HomeAssistant) -> ConfigEntry:
     entries = hass.config_entries.async_entries(DOMAIN)
-    return entries[0] if entries else None
+    if not entries:
+        raise ServiceValidationError("O Correios Tracker não está configurado.")
+    return entries[0]
 
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Registra serviços UMA VEZ — sobrevivem a reloads do config entry."""
-    hass.data.setdefault(DOMAIN, {})
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Serve o cartão Lovelace e carrega-o automaticamente em todos os painéis."""
+    card_path = Path(__file__).parent / "frontend" / CARD_FILENAME
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(card_path), cache_headers=False)]
+    )
+    # ?v= força o navegador a buscar a versão nova após uma atualização
+    add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Registra o cartão e os serviços uma única vez (sobrevivem a reloads)."""
+    await _async_register_frontend(hass)
 
     async def handle_add_package(call: ServiceCall) -> None:
         entry = _get_entry(hass)
-        if not entry:
-            _LOGGER.error("Correios Tracker não está configurado")
-            return
-
         code = call.data[CONF_TRACKING_CODE].upper().strip()
         if not TRACKING_REGEX.match(code):
-            _LOGGER.error("Código inválido: %s", code)
-            return
+            raise ServiceValidationError(
+                f"Código inválido: {code}. Formatos aceitos: AA123456789BR ou TX..."
+            )
 
-        new_desc     = call.data.get(CONF_DESCRIPTION, "").strip() or code
-        new_interval = call.data.get(CONF_SCAN_INTERVAL, DEFAULT_UPDATE_INTERVAL)
+        description = call.data.get(CONF_DESCRIPTION, "").strip() or code
+        interval = call.data[CONF_SCAN_INTERVAL]
 
-        packages: list[dict] = list(entry.options.get(CONF_PACKAGES, []))
+        packages = get_packages(entry)
         existing = next((p for p in packages if p[CONF_TRACKING_CODE] == code), None)
-
         if existing:
-            # Atualiza apelido e intervalo
-            existing[CONF_DESCRIPTION] = new_desc
-            existing[CONF_SCAN_INTERVAL] = new_interval
-            hass.config_entries.async_update_entry(entry, options={CONF_PACKAGES: packages})
-
-            if entry.entry_id in hass.data.get(DOMAIN, {}):
-                coordinators = hass.data[DOMAIN][entry.entry_id]["coordinators"]
-                if code in coordinators:
-                    from datetime import timedelta
-                    coordinators[code].description = new_desc
-                    coordinators[code].update_interval = timedelta(minutes=new_interval)
-                    if coordinators[code].data:
-                        coordinators[code].data["description"] = new_desc
-                        coordinators[code].async_set_updated_data(coordinators[code].data)
-
-            # Atualiza nome no device registry
-            device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, code)})
-            if device:
-                device_registry.async_update_device(
-                    device.id, name=f"{new_desc} ({code})"
-                )
-            _LOGGER.info("Pacote %s atualizado", code)
+            existing[CONF_DESCRIPTION] = description
+            existing[CONF_SCAN_INTERVAL] = interval
         else:
-            new_pkg = {
-                CONF_TRACKING_CODE: code,
-                CONF_DESCRIPTION: new_desc,
-                CONF_SCAN_INTERVAL: new_interval,
-            }
-            packages.append(new_pkg)
-            hass.config_entries.async_update_entry(entry, options={CONF_PACKAGES: packages})
+            packages.append(
+                {
+                    CONF_TRACKING_CODE: code,
+                    CONF_DESCRIPTION: description,
+                    CONF_SCAN_INTERVAL: interval,
+                }
+            )
 
-            if entry.entry_id in hass.data.get(DOMAIN, {}):
-                api_key = hass.data[DOMAIN][entry.entry_id]["api_key"]
-                coordinator = CorreiosDataCoordinator(
-                    hass,
-                    tracking_code=code,
-                    description=new_desc,
-                    api_key=api_key,
-                    scan_interval=new_interval,
-                )
-                await coordinator.async_refresh()
-                hass.data[DOMAIN][entry.entry_id]["coordinators"][code] = coordinator
-            _LOGGER.info("Pacote %s adicionado", code)
+        # A alteração das options dispara o reload (update_listener)
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_PACKAGES: packages}
+        )
+        _LOGGER.info("Pacote %s %s", code, "atualizado" if existing else "adicionado")
 
     async def handle_remove_package(call: ServiceCall) -> None:
         entry = _get_entry(hass)
-        if not entry:
-            _LOGGER.error("Correios Tracker não está configurado")
-            return
-
         code = call.data[CONF_TRACKING_CODE].upper().strip()
+        packages = get_packages(entry)
+        remaining = [p for p in packages if p[CONF_TRACKING_CODE] != code]
+        if len(remaining) == len(packages):
+            raise ServiceValidationError(f"O pacote {code} não está sendo monitorado.")
 
-        # 1. Remove entidades do registry PRIMEIRO
-        registry = er.async_get(hass)
-        for entity_entry in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
-            if f"correios_{code.lower()}" in entity_entry.unique_id:
-                registry.async_remove(entity_entry.entity_id)
-
-        # 2. Remove coordinator
-        if entry.entry_id in hass.data.get(DOMAIN, {}):
-            hass.data[DOMAIN][entry.entry_id]["coordinators"].pop(code, None)
-
-        # 3. Atualiza options (dispara reload)
-        packages: list[dict] = list(entry.options.get(CONF_PACKAGES, []))
-        packages = [p for p in packages if p[CONF_TRACKING_CODE] != code]
-        hass.config_entries.async_update_entry(entry, options={CONF_PACKAGES: packages})
-
+        # O reload remove o dispositivo e as entidades órfãs
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_PACKAGES: remaining}
+        )
         _LOGGER.info("Pacote %s removido", code)
 
-    hass.services.async_register(DOMAIN, "add_package",    handle_add_package,    schema=ADD_PACKAGE_SCHEMA)
-    hass.services.async_register(DOMAIN, "remove_package", handle_remove_package, schema=REMOVE_PACKAGE_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_ADD_PACKAGE, handle_add_package, schema=ADD_PACKAGE_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_REMOVE_PACKAGE, handle_remove_package, schema=REMOVE_PACKAGE_SCHEMA
+    )
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Configura coordinators para todos os pacotes e carrega as plataformas."""
-    api_key = entry.data.get(CONF_API_KEY)
-    hass.data.setdefault(DOMAIN, {})
+async def async_setup_entry(hass: HomeAssistant, entry: CorreiosConfigEntry) -> bool:
+    """Cria um coordinator por pacote e carrega as plataformas."""
+    api_key = entry.data[CONF_API_KEY]
 
-    coordinators = {}
-    # Lê de options (padrão), fallback para data (instalações antigas)
-    packages = entry.options.get(CONF_PACKAGES, entry.data.get(CONF_PACKAGES, []))
-
-    for pkg in packages:
-        code = pkg[CONF_TRACKING_CODE]
-        coordinator = CorreiosDataCoordinator(
+    coordinators: dict[str, CorreiosDataCoordinator] = {}
+    for pkg in get_packages(entry):
+        code = pkg[CONF_TRACKING_CODE].upper().strip()
+        coordinators[code] = CorreiosDataCoordinator(
             hass,
+            entry,
             tracking_code=code,
-            description=pkg.get(CONF_DESCRIPTION, code),
+            description=pkg.get(CONF_DESCRIPTION) or code,
             api_key=api_key,
             scan_interval=pkg.get(CONF_SCAN_INTERVAL, DEFAULT_UPDATE_INTERVAL),
         )
-        await coordinator.async_config_entry_first_refresh()
-        coordinators[code] = coordinator
 
-    # Guarda api_key E coordinators — ambos usados pelos serviços
-    hass.data[DOMAIN][entry.entry_id] = {
-        "api_key": api_key,
-        "coordinators": coordinators,
-    }
+    # Atualização inicial em paralelo. Uma falha num pacote (ou na API) não
+    # impede o carregamento da integração: a entidade fica indisponível e o
+    # coordinator tenta novamente no próximo intervalo.
+    await asyncio.gather(*(c.async_refresh() for c in coordinators.values()))
+
+    entry.runtime_data = CorreiosRuntimeData(coordinators=coordinators)
+
+    _async_remove_stale_devices(hass, entry, set(coordinators))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(update_listener))
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
-    return unload_ok
+def _async_remove_stale_devices(
+    hass: HomeAssistant, entry: ConfigEntry, active_codes: set[str]
+) -> None:
+    """Remove dispositivos (e suas entidades) de pacotes que já não existem."""
+    device_registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        codes = {ident[1] for ident in device.identifiers if ident[0] == DOMAIN}
+        if codes and not codes & active_codes:
+            device_registry.async_update_device(
+                device.id, remove_config_entry_id=entry.entry_id
+            )
 
 
-async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Recarrega a integração quando as options são alteradas pelo menu."""
-    _LOGGER.info("Opções atualizadas. Recarregando Correios Tracker...")
+async def async_unload_entry(hass: HomeAssistant, entry: CorreiosConfigEntry) -> bool:
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Recarrega a integração quando a lista de pacotes muda."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Permite excluir um pacote pela página do dispositivo."""
+    codes = {ident[1] for ident in device.identifiers if ident[0] == DOMAIN}
+    packages = get_packages(entry)
+    remaining = [p for p in packages if p[CONF_TRACKING_CODE] not in codes]
+    if len(remaining) != len(packages):
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_PACKAGES: remaining}
+        )
+    return True

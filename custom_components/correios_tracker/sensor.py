@@ -1,61 +1,62 @@
-"""Arquivo de Sensores. Adicionando Dispositivos (Devices) unificados."""
+"""Sensor de status do pacote."""
+from __future__ import annotations
+
+from typing import Any
+
 from homeassistant.components.sensor import SensorEntity
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from . import CorreiosConfigEntry
+from .const import (
+    ATTR_DELIVERED,
+    ATTR_DESCRIPTION,
+    ATTR_EVENTS,
+    ATTR_LAST_UPDATE,
+    ATTR_LOCATION,
+    ATTR_SCAN_INTERVAL,
+    ATTR_TRACKING_CODE,
+)
+from .entity import CorreiosEntity
 
-async def async_setup_entry(hass, entry, async_add_entities):
-    """Configura o sensor a partir de uma entrada de configuração."""
-    coordinators = hass.data[DOMAIN][entry.entry_id]["coordinators"]
-    entities = []
-    
-    for coordinator in coordinators.values():
-        entities.append(CorreiosSensor(coordinator))
-        
-    async_add_entities(entities)
+PARALLEL_UPDATES = 0
 
-class CorreiosSensor(CoordinatorEntity, SensorEntity):
-    """Sensor principal do pacote que indica o estado atual da entrega."""
 
-    _attr_has_entity_name = True
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: CorreiosConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    async_add_entities(
+        CorreiosStatusSensor(c) for c in entry.runtime_data.coordinators.values()
+    )
+
+
+class CorreiosStatusSensor(CorreiosEntity, SensorEntity):
+    """Estado atual da entrega, com histórico nos atributos."""
+
+    _attr_name = "Status"
     _attr_icon = "mdi:package-variant"
 
-    def __init__(self, coordinator):
-        """Inicializa o sensor e associa ao coordenador."""
-        super().__init__(coordinator)
-        self.coordinator = coordinator
-        self._attr_unique_id = f"correios_{coordinator.tracking_code}_status"
-        # O nome da Entidade acompanhará o apelido dinâmico do coordinator
-        self._attr_name = "Status"
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator, "status")
 
     @property
-    def device_info(self) -> DeviceInfo:
-        """Agrupa este sensor e o sensor binário num único Dispositivo."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.coordinator.tracking_code)},
-            name=f"{self.coordinator.description} ({self.coordinator.tracking_code})",
-            manufacturer="Correios / Total Express",
-            model="Pacote Rastreado",
-            sw_version="0.1.2"
-        )
-        
+    def native_value(self) -> str | None:
+        if not self.coordinator.data:
+            return None
+        # O estado de uma entidade é limitado a 255 caracteres
+        return str(self.coordinator.data.get("status") or "")[:255] or None
+
     @property
-    def native_value(self):
-        """Devolve o status (estado) mais recente."""
-        if self.coordinator.data:
-            return self.coordinator.data.get("status", "Desconhecido")
-        return "Aguardando atualização"
-        
-    @property
-    def extra_state_attributes(self):
-        """Devolve os atributos (localização, data, histórico)."""
-        if self.coordinator.data:
-            return {
-                "codigo_objeto": self.coordinator.tracking_code,
-                "descricao": self.coordinator.description,
-                "ultima_atualizacao": self.coordinator.data.get("last_update"),
-                "localizacao": self.coordinator.data.get("location"),
-                "movimentacoes": self.coordinator.data.get("events", [])
-            }
-        return {}
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        return {
+            ATTR_TRACKING_CODE: self.coordinator.tracking_code,
+            ATTR_DESCRIPTION: self.coordinator.description,
+            ATTR_SCAN_INTERVAL: self.coordinator.scan_interval,
+            ATTR_DELIVERED: data.get("is_delivered", False),
+            ATTR_LAST_UPDATE: data.get("last_update"),
+            ATTR_LOCATION: data.get("location"),
+            ATTR_EVENTS: data.get("events", []),
+        }
