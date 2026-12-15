@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Configure Correios Tracker",
-        "description": "Enter your Wonca Labs API key (token) (https://labs.wonca.com.br).\n\nSupported codes: Correios (AA123456789BR) and Total Express (TX...).",
+        "description": "Enter your Wonca Labs API key (token) ({url}).\n\nSupported codes: Correios (AA123456789BR) and Total Express (TX...).",
         "data": {
           "api_key": "API key (token)"
         }

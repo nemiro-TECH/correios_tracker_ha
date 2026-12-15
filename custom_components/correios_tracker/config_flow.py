@@ -69,6 +69,7 @@ class CorreiosTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=vol.Schema({vol.Required(CONF_API_KEY): str}),
             errors=errors,
+            description_placeholders={"url": "https://labs.wonca.com.br"},
         )
 
     @staticmethod
