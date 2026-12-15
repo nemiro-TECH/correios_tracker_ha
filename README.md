@@ -2,7 +2,7 @@
 
 Uma integração personalizada (Custom Component) robusta e assíncrona para rastrear encomendas dos Correios diretamente no Home Assistant, utilizando a API da [Wonca Labs](https://labs.wonca.com.br/).
 
-> 🎨 **Interface Gráfica:** Para a melhor experiência visual no seu painel (dashboard), utilize o nosso cartão Lovelace oficial: [Correios Tracker Card](https://github.com/nemiro-TECH/correios_tracker_card).
+> 🎨 **Cartão Lovelace incluído:** a partir da versão 0.2.0 o cartão `custom:correios-tracker-card` faz parte desta integração (padrão do Home Assistant: backend e frontend no mesmo pacote). Não é preciso instalar mais nada no HACS > Frontend.
 
 ---
 
@@ -13,6 +13,7 @@ Uma integração personalizada (Custom Component) robusta e assíncrona para ras
 - **Entidades Detalhadas:**
   - `sensor.[codigo]_status`: Mostra o status atual e possui atributos ricos (`localizacao`, `movimentacoes`, `ultima_atualizacao`).
   - `binary_sensor.[codigo]_entregue`: Sensor binário (`on`/`off`) perfeito para criar automações simples de "Entregue" ou "Em trânsito".
+- **Cartão Lovelace embutido:** a integração serve e carrega automaticamente o cartão `custom:correios-tracker-card` — lista as encomendas, mostra se foram entregues e permite adicionar, editar e remover pacotes direto do painel.
 - **Gestão via Serviços:** Adicione e remova pacotes através dos serviços `correios_tracker.add_package` e `correios_tracker.remove_package` sem precisar reiniciar o sistema.
 
 ---
@@ -57,7 +58,32 @@ O [HACS](https://hacs.xyz/) é a melhor forma de manter a sua integração atual
 4. Insira a sua **Chave de API** gerada na Wonca Labs.
 5. Siga as instruções no ecrã para adicionar o seu primeiro pacote (Código de Rastreio e Apelido).
 
-Para adicionar ou remover pacotes posteriormente, basta clicar em **Configurar** no cartão da integração ou usar o painel Lovelace ([Correios Tracker Card](https://github.com/nemiro-TECH/correios_tracker_card)).
+Para adicionar, editar ou remover pacotes posteriormente, clique em **Configurar** no cartão da integração, use o cartão Lovelace (abaixo) ou exclua o dispositivo do pacote em **Dispositivos**.
+
+---
+
+## 🎨 Cartão Lovelace
+
+O cartão é instalado junto com a integração e carregado automaticamente — não é preciso adicionar recursos em **Dashboards > Recursos**. Depois de instalar/atualizar, recarregue a página do navegador (Ctrl+F5).
+
+1. Edite o seu painel e clique em **Adicionar cartão**.
+2. Procure por **Correios Tracker Card**, ou use o editor YAML:
+
+```yaml
+type: custom:correios-tracker-card
+title: 📦 Minhas encomendas   # opcional
+hide_delivered: false         # opcional: oculta pacotes já entregues
+```
+
+Clique numa encomenda para ver o histórico completo (atributo `movimentacoes`).
+
+### Migrando do repositório `correios_tracker_card`
+
+Se você instalou o cartão separado (HACS > Frontend), remova-o para não carregar duas versões:
+
+1. No HACS, remova o repositório **Correios Tracker Card**.
+2. Em **Configurações > Dashboards > Recursos**, apague o recurso `correios-tracker-card.js` (se ainda existir).
+3. Recarregue o navegador. Os seus cartões `custom:correios-tracker-card` continuam funcionando sem alterações.
 
 ---
 

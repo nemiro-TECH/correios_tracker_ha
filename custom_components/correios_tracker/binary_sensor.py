@@ -1,51 +1,47 @@
-"""Arquivo de Sensores Binários (Status de Entrega)."""
-from homeassistant.components.binary_sensor import (
-    BinarySensorDeviceClass,
-    BinarySensorEntity,
-)
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+"""Sensor binário que indica se o pacote foi entregue."""
+from __future__ import annotations
 
-from .const import DOMAIN
+from typing import Any
 
-async def async_setup_entry(hass, entry, async_add_entities):
-    """Configura o sensor binário a partir de uma entrada de configuração."""
-    coordinators = hass.data[DOMAIN][entry.entry_id]["coordinators"]
-    entities = []
-    
-    for coordinator in coordinators.values():
-        entities.append(CorreiosDeliveredSensor(coordinator))
-        
-    async_add_entities(entities)
+from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-class CorreiosDeliveredSensor(CoordinatorEntity, BinarySensorEntity):
-    """Sensor binário para indicar se o pacote foi entregue."""
+from . import CorreiosConfigEntry
+from .const import ATTR_TRACKING_CODE
+from .entity import CorreiosEntity
 
-    _attr_has_entity_name = True
-    _attr_icon = "mdi:package-variant-closed-check"
+PARALLEL_UPDATES = 0
 
-    def __init__(self, coordinator):
-        """Inicializa o sensor binário."""
-        super().__init__(coordinator)
-        self.coordinator = coordinator
-        self._attr_unique_id = f"correios_{coordinator.tracking_code}_delivered"
-        # O nome da entidade acompanhando o apelido
-        self._attr_name = "Entregue" 
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Agrupa as entidades num único dispositivo com o nome 'Apelido (Código)'."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.coordinator.tracking_code)},
-            name=f"{self.coordinator.description} ({self.coordinator.tracking_code})",
-            manufacturer="Correios / Total Express",
-            model="Pacote Rastreado",
-            sw_version="0.1.2",
-        )
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: CorreiosConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    async_add_entities(
+        CorreiosDeliveredSensor(c) for c in entry.runtime_data.coordinators.values()
+    )
+
+
+class CorreiosDeliveredSensor(CorreiosEntity, BinarySensorEntity):
+    """Ligado quando o pacote foi entregue."""
+
+    _attr_name = "Entregue"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator, "delivered")
 
     @property
-    def is_on(self) -> bool:
-        """Retorna True se o pacote foi entregue."""
-        if self.coordinator.data:
-            return self.coordinator.data.get("is_delivered", False)
-        return False
+    def is_on(self) -> bool | None:
+        if not self.coordinator.data:
+            return None
+        return bool(self.coordinator.data.get("is_delivered"))
+
+    @property
+    def icon(self) -> str:
+        return "mdi:package-variant-closed-check" if self.is_on else "mdi:truck-delivery"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {ATTR_TRACKING_CODE: self.coordinator.tracking_code}

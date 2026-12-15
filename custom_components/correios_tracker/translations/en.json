@@ -2,53 +2,55 @@
   "config": {
     "step": {
       "user": {
-        "title": "Configure Tracker",
-        "description": "Enter your SeuRastreio API Key (Token).\n\n> **Automatic Support for:**\n> Correios (AA123456789BR)\n> Total Express (TXAQ187563341tx)",
+        "title": "Configure Correios Tracker",
+        "description": "Enter your Wonca Labs API key (token) (https://labs.wonca.com.br).\n\nSupported codes: Correios (AA123456789BR) and Total Express (TX...).",
         "data": {
-          "api_key": "API Key (Token)"
+          "api_key": "API key (token)"
         }
       }
     },
     "error": {
-      "invalid_api_key": "Invalid credentials. Please check your Token.",
+      "invalid_api_key": "Invalid API key. Please check your Wonca Labs token.",
       "cannot_connect": "Failed to connect to the API."
     },
     "abort": {
-      "already_configured": "The integration is already configured."
+      "single_instance_allowed": "The integration is already configured."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Manage Packages",
-        "description": "{summary}\nWhat would you like to do?",
-        "data": {
-          "action": "Action"
+        "title": "Manage packages",
+        "description": "You have {count} package(s). What would you like to do?",
+        "menu_options": {
+          "add": "Add package",
+          "edit": "Edit package",
+          "remove": "Remove package"
         }
       },
       "add": {
-        "title": "Add Package",
+        "title": "Add package",
         "data": {
-          "tracking_code": "Tracking Code (Correios or Total Express)",
-          "description": "Alias (e.g., Mary's Gift)",
+          "tracking_code": "Tracking code (Correios or Total Express)",
+          "description": "Alias (e.g. Mary's gift)",
           "scan_interval": "Update interval (minutes)"
         }
       },
       "edit": {
-        "title": "Edit Package",
+        "title": "Edit package",
         "data": {
-          "edit_code": "Select the package to edit"
+          "edit_code": "Select the package"
         }
       },
       "edit_form": {
-        "title": "Package Settings",
+        "title": "Edit {code}",
         "data": {
-          "description": "New Alias",
-          "scan_interval": "New Interval (minutes)"
+          "description": "Alias",
+          "scan_interval": "Update interval (minutes)"
         }
       },
       "remove": {
-        "title": "Remove Package",
+        "title": "Remove package",
         "data": {
           "remove_code": "Select the package to remove"
         }

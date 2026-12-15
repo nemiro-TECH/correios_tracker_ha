@@ -2,64 +2,66 @@
   "config": {
     "step": {
       "user": {
-        "title": "Configurar Rastreador",
-        "description": "Insira a sua Chave da API (Token) SeuRastreio.\n\n> **Suporte Automático:**\n> Correios (AA123456789BR)\n> Total Express (TXAQ187563341tx)",
+        "title": "Configurar Correios Tracker",
+        "description": "Insira a sua chave de API (Token) da Wonca Labs (https://labs.wonca.com.br).\n\nCódigos suportados: Correios (AA123456789BR) e Total Express (TX...).",
         "data": {
           "api_key": "Chave da API (Token)"
         }
       }
     },
     "error": {
-      "invalid_api_key": "Credenciais inválidas. Verifique o seu Token.",
+      "invalid_api_key": "Chave de API inválida. Verifique o seu token Wonca Labs.",
       "cannot_connect": "Falha de comunicação com a API."
     },
     "abort": {
-      "already_configured": "A integração já se encontra configurada."
+      "single_instance_allowed": "A integração já está configurada."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Gerir Pacotes",
-        "description": "{summary}\nO que deseja fazer?",
-        "data": {
-          "action": "Ação"
+        "title": "Gerenciar pacotes",
+        "description": "Você tem {count} pacote(s). O que deseja fazer?",
+        "menu_options": {
+          "add": "Adicionar pacote",
+          "edit": "Editar pacote",
+          "remove": "Remover pacote"
         }
       },
       "add": {
-        "title": "Adicionar Pacote",
+        "title": "Adicionar pacote",
         "data": {
-          "tracking_code": "Código de Rastreio (Correios ou Total Express)",
+          "tracking_code": "Código de rastreio (Correios ou Total Express)",
           "description": "Apelido (ex: Presente da Maria)",
           "scan_interval": "Intervalo de atualização (minutos)"
         }
       },
       "edit": {
-        "title": "Editar Pacote",
+        "title": "Editar pacote",
         "data": {
-          "edit_code": "Selecione o pacote a editar"
+          "edit_code": "Selecione o pacote"
         }
       },
       "edit_form": {
-        "title": "Configurações do Pacote",
+        "title": "Editar {code}",
         "data": {
-          "description": "Novo Apelido",
-          "scan_interval": "Novo Intervalo (minutos)"
+          "description": "Apelido",
+          "scan_interval": "Intervalo de atualização (minutos)"
         }
       },
       "remove": {
-        "title": "Remover Pacote",
+        "title": "Remover pacote",
         "data": {
           "remove_code": "Selecione o pacote a remover"
         }
       }
     },
     "error": {
-      "invalid_format": "Código inválido. Formatos aceites: Correios (AA123456789BR) ou Total Express (TX...).",
-      "already_exists": "Este código já está a ser monitorizado."
+      "invalid_format": "Código inválido. Formatos aceitos: Correios (AA123456789BR) ou Total Express (TX...).",
+      "already_exists": "Este código já está sendo monitorado."
     },
     "abort": {
-      "no_packages": "Não existem pacotes para esta ação."
+      "no_packages": "Não há pacotes para esta ação."
     }
   }
 }

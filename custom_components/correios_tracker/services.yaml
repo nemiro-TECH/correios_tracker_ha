@@ -1,10 +1,10 @@
 add_package:
-  name: Adicionar Pacote
-  description: Adiciona um novo pacote para rastreamento sem precisar acessar as configurações.
+  name: Adicionar pacote
+  description: Adiciona um pacote ao rastreamento (ou atualiza o apelido/intervalo de um pacote existente).
   fields:
     tracking_code:
-      name: Código de Rastreamento
-      description: "Código dos Correios (ex: AA123456789BR)"
+      name: Código de rastreamento
+      description: "Código dos Correios (ex: AA123456789BR) ou Total Express (TX...)"
       required: true
       example: "AA123456789BR"
       selector:
@@ -20,19 +20,20 @@ add_package:
       name: Intervalo (minutos)
       description: Com que frequência verificar o status (mínimo 15)
       required: false
-      default: 60
+      default: 120
       selector:
         number:
           min: 15
-          max: 1440
+          max: 10000
+          mode: box
           unit_of_measurement: min
 
 remove_package:
-  name: Remover Pacote
+  name: Remover pacote
   description: Remove um pacote do monitoramento.
   fields:
     tracking_code:
-      name: Código de Rastreamento
+      name: Código de rastreamento
       description: Código do pacote a remover
       required: true
       example: "AA123456789BR"

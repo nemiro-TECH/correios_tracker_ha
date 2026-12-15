@@ -1,80 +1,118 @@
-"""Config flow — Com suporte a Total Express e edição de apelidos."""
+"""Config flow e options flow do Correios Tracker."""
 from __future__ import annotations
-import re
-import asyncio
+
+from typing import Any
+
 import aiohttp
 import voluptuous as vol
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
-
-from .const import (
-    CONF_API_KEY, CONF_DESCRIPTION, CONF_PACKAGES, CONF_SCAN_INTERVAL,
-    CONF_TRACKING_CODE, DEFAULT_UPDATE_INTERVAL, DOMAIN, TRACKER_API_URL
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
 )
 
-# Melhoria 5: Regex atualizada para Correios e Total Express
-TRACKING_REGEX = re.compile(r"^([A-Z]{2}\d{9}[A-Z]{2}|TX[A-Z0-9]+)$", re.IGNORECASE)
+from . import get_packages
+from .const import (
+    CONF_API_KEY,
+    CONF_DESCRIPTION,
+    CONF_PACKAGES,
+    CONF_SCAN_INTERVAL,
+    CONF_TRACKING_CODE,
+    DEFAULT_UPDATE_INTERVAL,
+    DOMAIN,
+    MAX_UPDATE_INTERVAL,
+    MIN_UPDATE_INTERVAL,
+    TRACKING_REGEX,
+)
+from .coordinator import InvalidApiKey, async_track
 
-async def _test_api_key(api_key: str) -> str | None:
-    url = TRACKER_API_URL
-    headers = {"Content-Type": "application/json", "Authorization": f"Apikey {api_key}"}
-    payload = {"code": "AA000000000BR"}
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                if resp.status == 401:
-                    return "invalid_api_key"
-                return None
-    except Exception:
-        return "cannot_connect"
+INTERVAL_VALIDATOR = vol.All(
+    vol.Coerce(int), vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL)
+)
 
-class CorreiosTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+
+class CorreiosTrackerConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Configuração inicial: pede apenas a chave de API."""
+
     VERSION = 1
-    def __init__(self):
-        self._packages = []
 
-    async def async_step_user(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if self._async_current_entries():
-            return self.async_abort(reason="already_configured")
-        errors = {}
+            return self.async_abort(reason="single_instance_allowed")
+
+        errors: dict[str, str] = {}
         if user_input is not None:
             api_key = user_input[CONF_API_KEY].strip()
-            error = await _test_api_key(api_key)
-            if error:
-                errors["base"] = error
+            try:
+                await async_track(self.hass, api_key, "AA000000000BR")
+            except InvalidApiKey:
+                errors["base"] = "invalid_api_key"
+            except (aiohttp.ClientError, TimeoutError, ValueError):
+                errors["base"] = "cannot_connect"
             else:
-                return self.async_create_entry(title="Correios Tracker", data={CONF_API_KEY: api_key}, options={CONF_PACKAGES: []})
-        return self.async_show_form(step_id="user", data_schema=vol.Schema({vol.Required(CONF_API_KEY): str}), errors=errors)
+                return self.async_create_entry(
+                    title="Correios Tracker",
+                    data={CONF_API_KEY: api_key},
+                    options={CONF_PACKAGES: []},
+                )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema({vol.Required(CONF_API_KEY): str}),
+            errors=errors,
+        )
 
     @staticmethod
     @callback
-    def async_get_options_flow(entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
-        return CorreiosTrackerOptionsFlow(entry)
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return CorreiosTrackerOptionsFlow()
 
-class CorreiosTrackerOptionsFlow(config_entries.OptionsFlow):
-    def __init__(self, entry: config_entries.ConfigEntry) -> None:
-        self.entry = entry
-        self._packages = list(entry.options.get(CONF_PACKAGES, entry.data.get(CONF_PACKAGES, [])))
-        self._edit_code = None
 
-    async def async_step_init(self, user_input: dict | None = None) -> FlowResult:
-        if user_input is not None:
-            action = user_input["action"]
-            if action == "Adicionar": return await self.async_step_add()
-            elif action == "Editar": return await self.async_step_edit() # Melhoria 2: Nova Ação
-            elif action == "Remover": return await self.async_step_remove()
+class CorreiosTrackerOptionsFlow(OptionsFlow):
+    """Adicionar, editar e remover pacotes."""
 
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema({
-                vol.Required("action", default="Adicionar"): vol.In(["Adicionar", "Editar", "Remover"])
-            }),
-            description_placeholders={"summary": f"Você tem {len(self._packages)} pacote(s)."},
+    def __init__(self) -> None:
+        self._packages: list[dict[str, Any]] = []
+        self._edit_code: str | None = None
+
+    def _package_choices(self) -> dict[str, str]:
+        return {
+            p[CONF_TRACKING_CODE]: f"{p.get(CONF_DESCRIPTION) or p[CONF_TRACKING_CODE]} "
+            f"({p[CONF_TRACKING_CODE]})"
+            for p in self._packages
+        }
+
+    def _save(self) -> ConfigFlowResult:
+        return self.async_create_entry(
+            data={**self.config_entry.options, CONF_PACKAGES: self._packages}
         )
 
-    async def async_step_add(self, user_input: dict | None = None) -> FlowResult:
-        errors = {}
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        self._packages = get_packages(self.config_entry)
+        menu = ["add"]
+        if self._packages:
+            menu += ["edit", "remove"]
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=menu,
+            description_placeholders={"count": str(len(self._packages))},
+        )
+
+    async def async_step_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
             code = user_input[CONF_TRACKING_CODE].strip().upper()
             if not TRACKING_REGEX.match(code):
@@ -82,56 +120,94 @@ class CorreiosTrackerOptionsFlow(config_entries.OptionsFlow):
             elif any(p[CONF_TRACKING_CODE] == code for p in self._packages):
                 errors[CONF_TRACKING_CODE] = "already_exists"
             else:
-                self._packages.append({
-                    CONF_TRACKING_CODE: code,
-                    CONF_DESCRIPTION: user_input.get(CONF_DESCRIPTION) or code,
-                    CONF_SCAN_INTERVAL: user_input.get(CONF_SCAN_INTERVAL, DEFAULT_UPDATE_INTERVAL),
-                })
-                return self.async_create_entry(title="", data={CONF_PACKAGES: self._packages})
+                self._packages.append(
+                    {
+                        CONF_TRACKING_CODE: code,
+                        CONF_DESCRIPTION: (user_input.get(CONF_DESCRIPTION) or "").strip()
+                        or code,
+                        CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
+                    }
+                )
+                return self._save()
 
         return self.async_show_form(
             step_id="add",
-            data_schema=vol.Schema({
-                vol.Required(CONF_TRACKING_CODE): str,
-                vol.Optional(CONF_DESCRIPTION, default=""): str,
-                vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_UPDATE_INTERVAL): vol.All(vol.Coerce(int), vol.Range(min=15, max=10000)),
-            }), errors=errors
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_TRACKING_CODE): str,
+                    vol.Optional(CONF_DESCRIPTION, default=""): str,
+                    vol.Optional(
+                        CONF_SCAN_INTERVAL, default=DEFAULT_UPDATE_INTERVAL
+                    ): INTERVAL_VALIDATOR,
+                }
+            ),
+            errors=errors,
         )
 
-    # Melhoria 2: Novo fluxo para Editar pacote existente
-    async def async_step_edit(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if not self._packages:
             return self.async_abort(reason="no_packages")
-            
-        options = {p[CONF_TRACKING_CODE]: f"{p.get(CONF_DESCRIPTION, p[CONF_TRACKING_CODE])} ({p[CONF_TRACKING_CODE]})" for p in self._packages}
-        
         if user_input is not None:
             self._edit_code = user_input["edit_code"]
             return await self.async_step_edit_form()
 
-        return self.async_show_form(step_id="edit", data_schema=vol.Schema({vol.Required("edit_code"): vol.In(options)}))
+        return self.async_show_form(
+            step_id="edit",
+            data_schema=vol.Schema({vol.Required("edit_code"): self._selector()}),
+        )
 
-    async def async_step_edit_form(self, user_input: dict | None = None) -> FlowResult:
+    async def async_step_edit_form(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         pkg = next(p for p in self._packages if p[CONF_TRACKING_CODE] == self._edit_code)
-        
+
         if user_input is not None:
-            pkg[CONF_DESCRIPTION] = user_input.get(CONF_DESCRIPTION, pkg[CONF_DESCRIPTION])
-            pkg[CONF_SCAN_INTERVAL] = user_input.get(CONF_SCAN_INTERVAL, pkg.get(CONF_SCAN_INTERVAL, DEFAULT_UPDATE_INTERVAL))
-            return self.async_create_entry(title="", data={CONF_PACKAGES: self._packages})
+            pkg[CONF_DESCRIPTION] = (
+                user_input.get(CONF_DESCRIPTION) or ""
+            ).strip() or pkg[CONF_TRACKING_CODE]
+            pkg[CONF_SCAN_INTERVAL] = user_input[CONF_SCAN_INTERVAL]
+            return self._save()
 
         return self.async_show_form(
             step_id="edit_form",
-            data_schema=vol.Schema({
-                vol.Optional(CONF_DESCRIPTION, default=pkg.get(CONF_DESCRIPTION, "")): str,
-                vol.Optional(CONF_SCAN_INTERVAL, default=pkg.get(CONF_SCAN_INTERVAL, DEFAULT_UPDATE_INTERVAL)): vol.All(vol.Coerce(int), vol.Range(min=15, max=10000)),
-            })
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_DESCRIPTION, default=pkg.get(CONF_DESCRIPTION, "")
+                    ): str,
+                    vol.Optional(
+                        CONF_SCAN_INTERVAL,
+                        default=pkg.get(CONF_SCAN_INTERVAL, DEFAULT_UPDATE_INTERVAL),
+                    ): INTERVAL_VALIDATOR,
+                }
+            ),
+            description_placeholders={"code": pkg[CONF_TRACKING_CODE]},
         )
 
-    async def async_step_remove(self, user_input: dict | None = None) -> FlowResult:
-        if not self._packages: return self.async_abort(reason="no_packages")
-        options = {p[CONF_TRACKING_CODE]: f"{p.get(CONF_DESCRIPTION, p[CONF_TRACKING_CODE])} ({p[CONF_TRACKING_CODE]})" for p in self._packages}
+    async def async_step_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if not self._packages:
+            return self.async_abort(reason="no_packages")
         if user_input is not None:
             code = user_input["remove_code"]
             self._packages = [p for p in self._packages if p[CONF_TRACKING_CODE] != code]
-            return self.async_create_entry(title="", data={CONF_PACKAGES: self._packages})
-        return self.async_show_form(step_id="remove", data_schema=vol.Schema({vol.Required("remove_code"): vol.In(options)}))
+            return self._save()
+
+        return self.async_show_form(
+            step_id="remove",
+            data_schema=vol.Schema({vol.Required("remove_code"): self._selector()}),
+        )
+
+    def _selector(self) -> SelectSelector:
+        return SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    {"value": code, "label": label}
+                    for code, label in self._package_choices().items()
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
